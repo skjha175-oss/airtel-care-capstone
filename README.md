@@ -3,8 +3,11 @@
 All data in this repository is synthetic (produced by `generate_data.py`); Airtel's real subscribers, tickets, plans and
 policies are never used. Money is in Indian Rupees (INR).
 
-**Status of this submission.** Part A is finished and verified. Parts B to E are not built yet; their sections below are
-marked *to be added*, and the "How to run" list contains only the commands that exist today.
+**Status of this submission.** Parts A and B are built and verified, with one exception that is stated openly: DuckDB could
+not be installed in the offline sandbox that built this repository, so the DuckDB row of
+`outputs/sql_pandas_reconciliation.csv` and the DuckDB rows of `outputs/engine_comparison.csv` are **not yet written**. Run
+`pip install -r requirements.txt` and `python part_b_reconcile.py` once on a machine with DuckDB to add them (the code for them
+is committed). Parts C to E are not built yet; their sections are marked *to be added*.
 
 ## How to run
 
@@ -17,11 +20,16 @@ python part_a_ingest.py        # paginated ticket ingest        -> outputs/inges
 python part_a_clean.py         # audit, clean, imputation test  -> data/clean/*.csv, outputs/audit_report.csv,
                                #                                   rejected_rows.csv, clean_log.json, imputation_experiment.csv
 python schema_check.py         # schema validation, raw + clean -> outputs/validation_report.csv
+python build_db.py             # data/care.db + constraint proofs -> outputs/db_counts.csv, constraint_tests.csv
+python run_queries.py          # the nine named queries          -> outputs/sql_<name>.csv
+python part_b_reconcile.py     # SQLite vs pandas vs DuckDB; copies q09 -> outputs/subscriber_features.csv,
+                               #   sql_pandas_reconciliation.csv, q01_unpaged_rows.txt, engine_comparison.csv
 ```
 
-Parts B to E: *to be added* (their commands will be appended here, in order).
+Parts C to E: *to be added* (their commands will be appended here, in order).
 
-`requirements.txt` pins the exact versions used (Python 3.12.3, NumPy 2.5.4, pandas 3.0.6, requests 2.34.2).
+`requirements.txt` pins the exact versions used (Python 3.12.3, NumPy 2.5.4, pandas 3.0.6, requests 2.34.2) plus
+`duckdb==2.0.1`, the version named in the brief, which I could not run (see Status).
 The brief's reference run used newer versions (pandas 3.1.1, Python 3.15.2); every exact value of Part A matched anyway.
 `CARE_API_TOKEN` is optional; without it the public stand-in token `demo-key` is used. The token is never printed or written
 to a file, and no `.env` file or real key is committed.
@@ -67,7 +75,60 @@ have 165 to 539 subscribers each), and it uses nothing else about the subscriber
 `plan_id` cannot be trusted, or for a newly launched plan with only a handful of subscribers, where a plan median built from
 a few rows is noisier than the median of everyone.
 
-## Parts B to E
+## Part B: relational layer and SQL answers
 
-*To be added.* The README will hold A-1 and A-2 above, B-1, B-2, C-1 to C-4, D-1 to D-5, E-1 to E-4, the trade-off ledger and
+| File | What it holds |
+|---|---|
+| `schema.sql`, `build_db.py` | five constrained tables in `data/care.db` (git-ignored); `PRAGMA foreign_keys = ON` on every connection |
+| `outputs/db_counts.csv` | plans 8, subscribers 2,388, agents 30, tickets 3,568, monthly_usage 14,328 |
+| `outputs/constraint_tests.csv` | five inserts, all rejected with the expected message, plus the defaults row `country=India;support_calls_30d=0`; every test is rolled back |
+| `queries.sql`, `outputs/sql_q01_filter.csv` ... `sql_q09_features.csv` | the nine named queries (run by the provided `run_queries.py`) |
+| `outputs/subscriber_features.csv` | copy of the q09 output: 2,388 rows, 15 columns, in `subscriber_id` order; `tickets_90d` sums to 3,568 (623 empty), `high_priority_tickets` to 725 (1,771 empty), 642 empty `avg_resolution_hours`, `churned` sums to 331 |
+| `outputs/sql_pandas_reconciliation.csv` | q02, q03, q05, q07, q08 recomputed in pandas: five rows, all `match` true. **The DuckDB row for q07 is missing until `part_b_reconcile.py` is run where DuckDB is installed.** |
+| `outputs/q01_unpaged_rows.txt` | `31`: the q01 filter without its LIMIT/OFFSET |
+| `outputs/engine_comparison.csv` | seconds for q07 and q08 in SQLite and pandas (DuckDB rows missing, same reason) |
+
+Checked values: q01 first row S0995 Arjun Reddy, Pune, 849 and last row S2398 Arjun Das, Delhi, 749; q02 has 7 rows (P01 539
+subscribers, 360.50, 6.49; P04 190, 1060.58, 24.21; P07 165, 1254.15, 38.18); q03 shows P08 with 0 subscribers; q04 returns
+only A30 Anita Gupta; q05 gives 1,501 / 1,261 / 240 / 642; q06 runs from S1210 (78.4) to S1770 (63.0); q07's third Jaipur row
+is S0342, 1299, 3, 3, 2, 652.75; q08 gives S0001 28.1, 21.8, 28.9, 24.6 and S0002 30.0, 29.0, 3.45, 28.87. The one cell where
+SQLite and pandas disagree is q08 S1861 (SQLite -15.63, pandas -15.62): the difference is 0.010000000000001563, which is why
+`part_b_reconcile.py` compares with `abs(a - b) <= 0.01 + 1e-9`.
+
+Design notes: `monthly_charges_inr` is declared `NUMERIC` so whole rupee amounts stay whole; an empty `cancellation_reason`
+or `signup_date` is stored as NULL (both columns allow it); `autopay` is stored as 1 for Yes and 0 for No; only the three
+required columns are rounded in SQL (`usage_change_pct`, `usage_3m_avg_gb`, `avg_resolution_hours`), plus the decimals of q02,
+q06 and q07 for readability.
+
+### B-1. Trade-off: which engine for a nightly job on 100 million rows, and UNION against UNION ALL
+
+My measured seconds come from tables of 2,388 and 14,328 rows, so they cannot rank engines at 100 million rows and I will
+not pretend they do: q07 took 0.0059 s in SQLite and 0.0038 s in pandas, q08 took 0.0232 s in SQLite and 0.0339 s in pandas
+(`outputs/engine_comparison.csv`); the DuckDB seconds are missing because DuckDB could not be installed in my sandbox. Those
+differences are milliseconds on a table that fits in a cache. For the nightly job I would nevertheless choose **DuckDB**, and
+that choice is a reasoned one, not a measured one: q07 and q08 are read-only window and group-by queries, DuckDB runs the same
+SQL as SQLite (the q07 text is reused unchanged in the script), it is columnar and multi-threaded and can spill to disk,
+whereas pandas must hold every column in memory at once and SQLite is a single-threaded row store. I would confirm it by running
+`part_b_reconcile.py` with DuckDB installed and, better, on a 100-million-row copy before committing to it.
+From q05, `UNION ALL` gives 1,501 and `UNION` gives 1,261: the difference of 240 is exactly `n_intersect`, the subscribers who
+raised both a billing and a router ticket, counted twice by `UNION ALL` (1,501 = 1,261 + 240). `UNION` is right when the question
+is about distinct people (how many subscribers did we touch?); `UNION ALL` is right when counting events or rows, when the two
+sides cannot overlap, or when a duplicate-removing sort is too expensive and duplicates do not matter.
+
+### B-2. What each failed insert prevented
+
+- `fk_unknown_plan` (plan P99): a subscriber on a plan that does not exist; without the key that subscriber would silently
+  disappear from every plan join (q02's INNER JOIN would not count it) and plan revenue and churn would be understated.
+- `pk_duplicate` (a second S0001): the same person twice; without the key churn and tickets are double counted and the same
+  subscriber can land in both the training and the test split in Part D.
+- `unique_phone` (a reused phone): two subscribers sharing one number; without the constraint an outreach call or an SMS goes to
+  the wrong person or twice to the same one, and identity matching breaks.
+- `not_null_name` (NULL name): a subscriber nobody can address; without it the call list and every report show blanks and name-based
+  tools fail later.
+- `fk_unknown_subscriber` (ticket for S9999): a ticket that belongs to nobody; without the key ticket counts and resolution times
+  are inflated while no subscriber's churn features can ever see them (Part A rejected 14 such tickets for the same reason).
+
+## Parts C to E
+
+*To be added.* The README will hold B-1, B-2 above, C-1 to C-4, D-1 to D-5, E-1 to E-4, the trade-off ledger and
 the decision memo once those Parts are built and measured.

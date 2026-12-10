@@ -1,3 +1,7 @@
 numpy==2.5.4
 pandas==3.0.6
 requests==2.34.2
+# Part B, reconciliation with DuckDB. 2.0.1 is the version named in the brief; it could NOT be installed in the
+# offline sandbox that built this repository, so the DuckDB rows are produced only when you run part_b_reconcile.py
+# on a machine where this line installs.
+duckdb==2.0.1
