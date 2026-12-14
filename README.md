@@ -3,11 +3,8 @@
 All data in this repository is synthetic (produced by `generate_data.py`); Airtel's real subscribers, tickets, plans and
 policies are never used. Money is in Indian Rupees (INR).
 
-**Status of this submission.** Parts A and B are built and verified, with one exception that is stated openly: DuckDB could
-not be installed in the offline sandbox that built this repository, so the DuckDB row of
-`outputs/sql_pandas_reconciliation.csv` and the DuckDB rows of `outputs/engine_comparison.csv` are **not yet written**. Run
-`pip install -r requirements.txt` and `python part_b_reconcile.py` once on a machine with DuckDB to add them (the code for them
-is committed). Parts C to E are not built yet; their sections are marked *to be added*.
+**Status of this submission.** Parts A and B are built and verified, including the DuckDB reconciliation. Parts C to E
+are not built yet; their sections are marked *to be added*.
 
 ## How to run
 
@@ -28,8 +25,9 @@ python part_b_reconcile.py     # SQLite vs pandas vs DuckDB; copies q09 -> outpu
 
 Parts C to E: *to be added* (their commands will be appended here, in order).
 
-`requirements.txt` pins the exact versions used (Python 3.12.3, NumPy 2.5.4, pandas 3.0.6, requests 2.34.2) plus
-`duckdb==2.0.1`, the version named in the brief, which I could not run (see Status).
+`requirements.txt` pins the exact versions used (Python 3.12.3, NumPy 2.5.4, pandas 3.0.6, requests 2.34.2). `duckdb==2.0.1`
+is the version named in the brief; the DuckDB step of Part B was run in a Colab notebook, whose Python and library versions
+differ from the ones above, which is why its timings differ from the SQLite and pandas timings measured on my own machine.
 The brief's reference run used newer versions (pandas 3.1.1, Python 3.15.2); every exact value of Part A matched anyway.
 `CARE_API_TOKEN` is optional; without it the public stand-in token `demo-key` is used. The token is never printed or written
 to a file, and no `.env` file or real key is committed.
@@ -84,9 +82,9 @@ a few rows is noisier than the median of everyone.
 | `outputs/constraint_tests.csv` | five inserts, all rejected with the expected message, plus the defaults row `country=India;support_calls_30d=0`; every test is rolled back |
 | `queries.sql`, `outputs/sql_q01_filter.csv` ... `sql_q09_features.csv` | the nine named queries (run by the provided `run_queries.py`) |
 | `outputs/subscriber_features.csv` | copy of the q09 output: 2,388 rows, 15 columns, in `subscriber_id` order; `tickets_90d` sums to 3,568 (623 empty), `high_priority_tickets` to 725 (1,771 empty), 642 empty `avg_resolution_hours`, `churned` sums to 331 |
-| `outputs/sql_pandas_reconciliation.csv` | q02, q03, q05, q07, q08 recomputed in pandas: five rows, all `match` true. **The DuckDB row for q07 is missing until `part_b_reconcile.py` is run where DuckDB is installed.** |
+| `outputs/sql_pandas_reconciliation.csv` | q02, q03, q05, q07, q08 recomputed in pandas and q07 also in DuckDB: six rows, all `match` true |
 | `outputs/q01_unpaged_rows.txt` | `31`: the q01 filter without its LIMIT/OFFSET |
-| `outputs/engine_comparison.csv` | seconds for q07 and q08 in SQLite and pandas (DuckDB rows missing, same reason) |
+| `outputs/engine_comparison.csv` | seconds for q07 and q08 in SQLite, pandas and DuckDB (six rows) |
 
 Checked values: q01 first row S0995 Arjun Reddy, Pune, 849 and last row S2398 Arjun Das, Delhi, 749; q02 has 7 rows (P01 539
 subscribers, 360.50, 6.49; P04 190, 1060.58, 24.21; P07 165, 1254.15, 38.18); q03 shows P08 with 0 subscribers; q04 returns
@@ -102,14 +100,15 @@ q06 and q07 for readability.
 
 ### B-1. Trade-off: which engine for a nightly job on 100 million rows, and UNION against UNION ALL
 
-My measured seconds come from tables of 2,388 and 14,328 rows, so they cannot rank engines at 100 million rows and I will
-not pretend they do: q07 took 0.0059 s in SQLite and 0.0038 s in pandas, q08 took 0.0232 s in SQLite and 0.0339 s in pandas
-(`outputs/engine_comparison.csv`); the DuckDB seconds are missing because DuckDB could not be installed in my sandbox. Those
-differences are milliseconds on a table that fits in a cache. For the nightly job I would nevertheless choose **DuckDB**, and
-that choice is a reasoned one, not a measured one: q07 and q08 are read-only window and group-by queries, DuckDB runs the same
-SQL as SQLite (the q07 text is reused unchanged in the script), it is columnar and multi-threaded and can spill to disk,
-whereas pandas must hold every column in memory at once and SQLite is a single-threaded row store. I would confirm it by running
-`part_b_reconcile.py` with DuckDB installed and, better, on a 100-million-row copy before committing to it.
+My measured seconds come from tables of 2,388 and 14,328 rows, so they show a direction, not a result at 100 million rows
+(`outputs/engine_comparison.csv`, one run of `part_b_reconcile.py`, best of three): q07 took 0.0206 s in SQLite, 0.0143 s in
+pandas and 0.0121 s in DuckDB; q08 took 0.103 s in SQLite, 0.0906 s in pandas and 0.0157 s in DuckDB. On q07 the three engines are
+within a few milliseconds of each other; on q08, the query with window functions over 14,328 rows, DuckDB was about 6.6 times
+faster than SQLite and about 5.8 times faster than pandas. For the nightly job I would choose **DuckDB**: it is the fastest on
+both queries here, it runs the same SQL as SQLite (the q07 text is reused unchanged in the script and matched, row for row),
+and it is columnar and multi-threaded and can spill to disk, whereas pandas must hold every column in memory at once and SQLite
+is a single-threaded row store. What this choice costs: another dependency to install and pin, a different SQL dialect at the
+edges, and no proof yet at 100 million rows; I would time it on a copy of that size before committing to it.
 From q05, `UNION ALL` gives 1,501 and `UNION` gives 1,261: the difference of 240 is exactly `n_intersect`, the subscribers who
 raised both a billing and a router ticket, counted twice by `UNION ALL` (1,501 = 1,261 + 240). `UNION` is right when the question
 is about distinct people (how many subscribers did we touch?); `UNION ALL` is right when counting events or rows, when the two
