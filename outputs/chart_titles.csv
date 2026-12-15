@@ -1,0 +1,4 @@
+chart,title
+chart_city_bar,"Hyderabad tickets take 30.1 h to resolve, 6.6 h longer than Bengaluru"
+chart_resolution_hist,Median ticket takes 21.9 h but the slowest 10% take over 46 h
+chart_corr_heatmap,retention_offer_declined has the strongest link to churn (r = 0.82)
