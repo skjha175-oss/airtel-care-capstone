@@ -7,5 +7,5 @@
   "lazy_recall": 0,
   "smote_train_rows": 3290,
   "smote_train_churners": 1645,
-  "smote_implementation": "local re-implementation (imbalanced-learn not installed)"
+  "smote_implementation": "imbalanced-learn SMOTE"
 }
