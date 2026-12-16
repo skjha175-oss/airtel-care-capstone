@@ -3,8 +3,10 @@
 All data in this repository is synthetic (produced by `generate_data.py`); Airtel's real subscribers, tickets, plans and
 policies are never used. Money is in Indian Rupees (INR).
 
-**Status of this submission.** Parts A, B and C are built and verified. Parts D and E are not built yet; their sections
-are marked *to be added*.
+**Status of this submission.** Parts A, B, C and D are built and verified. One point about Part D is stated openly: the SMOTE
+row was produced by a local copy of the SMOTE algorithm because imbalanced-learn could not be installed in the offline sandbox that
+built the code (the script uses the real library automatically when it is installed, and `outputs/split_and_baseline.json` says
+which one ran). Part E is not built yet; its section is marked *to be added*.
 
 ## How to run
 
@@ -30,7 +32,14 @@ python part_c_stats.py         # Part C statistics -> outputs/descriptives.csv, 
 pytest -q tests/test_charts.py > outputs/pytest_charts.txt    # needs pytest; run from the repository root (pytest.ini sets the path)
 ```
 
-Parts D and E: *to be added* (their commands will be appended here, in order).
+```bash
+python part_d_model.py         # Part D -> outputs/split_and_baseline.json, leakage_scan.csv, leakage_model_comparison.csv,
+                               #   model_comparison.csv, imbalance_comparison.csv, threshold_table.csv,
+                               #   threshold_table_doubled_cost.csv, chosen_threshold.json, lr_coefficients.csv,
+                               #   churn_scores.csv, churn_scores_summary.json
+```
+
+Part E: *to be added* (its commands will be appended here, in order).
 
 `requirements.txt` pins the exact versions used (Python 3.12.3, NumPy 2.5.4, pandas 3.0.6, requests 2.34.2). `duckdb==2.0.1`
 is the version named in the brief; the DuckDB step of Part B was run in a Colab notebook, whose Python and library versions
@@ -207,6 +216,74 @@ that took between 59.9 and 86.9 hours, which are already more than twice the med
 IQR 1.5 tickets, because the mean and standard deviation it uses are themselves pulled up by the long tail, whereas the quartiles are not.
 My choice costs 160 reviews against 34, so if reviewers can handle only a few tickets a day I would fall back to IQR 3.0.
 
-## Parts D and E
+## Part D: churn model, leakage check and outreach threshold
 
-*To be added.* The README will hold D-1 to D-5, E-1 to E-4, the trade-off ledger and the decision memo once those Parts are built and measured.
+Everything is written by `part_d_model.py` from `outputs/subscriber_features.csv` (2,388 subscribers, 331 churned), read in file order.
+Split: `train_test_split(test_size=0.2, random_state=42, stratify=y)` gives 1,910 training rows (265 churners) and 478 test rows
+(66 churners); every model sits in `make_pipeline(SimpleImputer(median), StandardScaler(), model)` fitted on training rows only.
+
+| File | Result |
+|---|---|
+| `outputs/split_and_baseline.json` | lazy model: accuracy 0.8619, recall 0; SMOTE training set 3,290 rows with 1,645 churners (`smote_implementation` says which SMOTE ran) |
+| `outputs/leakage_scan.csv` | `retention_offer_declined` 0.923 and `cancellation_reason` 1.000 flagged; the nine real features 0.52 to 0.72 |
+| `outputs/leakage_model_comparison.csv` | clean test AUC 0.860; with the two leaks 1.000 |
+| `outputs/model_comparison.csv` | 16 models, 5-fold cross-validation on the training rows (all within 0.02 of the reference means) |
+| `outputs/imbalance_comparison.csv` | none / class weights / SMOTE on the 478 test rows at 0.5 |
+| `outputs/threshold_table.csv`, `chosen_threshold.json` | net-value threshold 0.30 (INR 27,160); F1-optimal threshold 0.25 (INR 26,700) |
+| `outputs/threshold_table_doubled_cost.csv` | the same table with the contact cost doubled to INR 1,000 (used in D-4) |
+| `outputs/lr_coefficients.csv` | 12 standardised coefficients |
+| `outputs/churn_scores.csv`, `churn_scores_summary.json` | out-of-fold probabilities for all 2,388 subscribers; AUC 0.873; High 352 / Medium 260 / Low 1,776 subscribers with churn rates 0.5625 / 0.1923 / 0.0467 |
+
+**About SMOTE.** The sandbox had no internet, so imbalanced-learn was not installed and the script used `smote_fit_resample`, a local
+copy of the same algorithm (5 neighbours, one uniform step per synthetic row, `RandomState(42)`). Its row, accuracy 0.7929,
+precision 0.3740, recall 0.7424, F1 0.4975, matches the brief's reference values (0.793, 0.374, 0.742, 0.498) to the third decimal. To use the real
+library, run `pip install imbalanced-learn==0.14.2` and `python part_d_model.py` again; nothing else changes.
+
+### D-1. The leaks and how to catch the next one
+
+`cancellation_reason` (single-feature AUC 1.000) and `retention_offer_declined` (0.923) are the leaks. Both are recorded as part of the
+cancellation process: a reason exists only for subscribers who left, and a retention offer is declined during the conversation that
+follows a cancellation request. Both therefore come into being after the moment we want to predict, when the subscriber is still on
+the books, so they tell the model the answer instead of a reason to expect it. Adding them lifts the test AUC from 0.860 to 1.000 and makes one
+coefficient 3.64 against a median of 0.17 for the others (21 times larger, `leakage_model_comparison.csv`). One check in production would catch
+a similar column early: scan every new column with a single-feature AUC on the training data and block anything at 0.90 or higher until
+someone confirms the column's timestamp is earlier than the prediction date, which is what `leakage_scan.csv` does.
+
+### D-2. Trade-off: which model to ship
+
+I would ship **logistic regression**: cross-validated AUC 0.878 (two-standard-deviation range 0.822 to 0.934), F1 0.545, and almost no overfitting
+(train accuracy 0.902 against 0.898 in cross-validation). I reject **`dt_entropy`** (unlimited depth): it fits the training rows perfectly
+(train accuracy 1.000) but cross-validated accuracy is 0.842 and its AUC is 0.671 (0.649 to 0.692), so it memorises. I also reject **`rf_100`**: train accuracy 0.9999
+against 0.891 in cross-validation, an AUC of 0.851 that is below logistic regression's with a wider range (0.775 to 0.927), and a fit time of 0.154 s
+against 0.006 s. Gradient boosting with learning rate 0.1 is the closest rival (AUC 0.870, range 0.824 to 0.916, F1 0.518), and its range
+overlaps logistic regression's, so I cannot claim it is worse; I prefer logistic regression because it is as good and simpler. What the pick costs: it can
+only draw straight-line relationships (no interactions unless I add them), so if the true churn pattern bends, a boosted model could overtake it with more data; in exchange it is
+the easiest to explain, the fastest and the least likely to overfit.
+
+### D-3. Trade-off: handling the imbalance
+
+On the 478 test rows (`imbalance_comparison.csv`): no correction gives accuracy 0.885, precision 0.657, recall 0.348, F1 0.455;
+class weights give 0.791, 0.373, 0.758, 0.500; SMOTE gives 0.793, 0.374, 0.742, 0.498. For a retention call list I would ship **class weights**: recall more than
+doubles, from 0.348 to 0.758 (about 50 of the 66 churners found instead of 23), and the AUC does not move (0.860 against 0.860), so the same ranking is
+simply cut at a more generous point. The cost is accuracy, down 9.4 points (0.885 to 0.791), and precision, down from 0.657 to 0.373, which means more calls to
+subscribers who would have stayed. SMOTE gains nothing over class weights (recall 0.742, F1 0.498) and costs a synthetic training set of 3,290 rows and an extra library.
+Because the final call list is cut by the rupee threshold of D-4, class weights and a lower threshold are largely two ways of doing the same thing.
+
+### D-4. Trade-off: the threshold in rupees
+
+The net-value threshold is **0.30**: 37 true positives and 33 false positives, INR 27,160 on the 478 test subscribers. The F1-optimal threshold is 0.25 (F1 0.544, 40 true
+positives and 41 false positives, 81 calls instead of 70), which earns INR 26,700, so choosing it by F1 instead of by money loses **INR 460** and makes 11 more calls.
+With the contact cost doubled to INR 1,000 (`threshold_table_doubled_cost.csv`) the picture changes completely: the old choice of 0.30 would now lose INR 7,840, only thresholds from 0.40 up
+are profitable, and the net-value maximum moves to the top of the grid, 0.70, at INR 8,880. Because the grid stops at 0.70, the real optimum could be higher still; at that cost I would test thresholds beyond 0.70 before choosing.
+
+### D-5. Reading the coefficients
+
+Coefficients are on standardised features (`lr_coefficients.csv`). (1) `usage_change_pct` is the strongest at -0.94: subscribers whose data use is falling are the ones who leave, so a month-on-month usage drop should
+trigger an outreach call before the subscriber asks to cancel. (2) The contract coefficients are -0.56 for two-year and -0.43 for one-year, against month-to-month as the baseline, so offering a month-to-month subscriber a
+discounted move to a longer contract is a retention lever; `autopay` at -0.41 points the same way (a small saving for enrolling in autopay). On the other side `monthly_charges_inr` (+0.90) and `tickets_90d` (+0.61) mark the subscribers to look at first. What the coefficients do not prove is cause: they describe
+patterns in observational data, so enrolling people in autopay or contracts need not make them stay (loyal customers may simply choose those options), and a falling usage may be a consequence of
+already having decided to leave. Correlated columns such as `usage_change_pct` and `usage_3m_avg_gb` also share their effect, so single coefficients should not be over-read.
+
+## Part E
+
+*To be added.* The README will hold E-1 to E-4, the trade-off ledger and the decision memo once Part E is built and measured.

@@ -5,3 +5,8 @@ duckdb==2.0.1
 scipy==1.18.1
 matplotlib==3.11.2
 pytest==9.2.0
+scikit-learn==1.9.1
+# imbalanced-learn 0.14.2 is the version named in the brief. It could not be installed in the offline sandbox that built
+# Part D, so the SMOTE row there came from the script's local copy of the algorithm; with this line installed the script
+# uses the real library. If you install a different version, change the line to the exact version you used.
+imbalanced-learn==0.14.2
