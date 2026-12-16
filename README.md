@@ -3,10 +3,8 @@
 All data in this repository is synthetic (produced by `generate_data.py`); Airtel's real subscribers, tickets, plans and
 policies are never used. Money is in Indian Rupees (INR).
 
-**Status of this submission.** Parts A, B, C and D are built and verified. One point about Part D is stated openly: the SMOTE
-row was produced by a local copy of the SMOTE algorithm because imbalanced-learn could not be installed in the offline sandbox that
-built the code (the script uses the real library automatically when it is installed, and `outputs/split_and_baseline.json` says
-which one ran). Part E is not built yet; its section is marked *to be added*.
+**Status of this submission.** Parts A, B, C and D are built and verified. Part E is not built yet; its section is marked
+*to be added*.
 
 ## How to run
 
@@ -234,10 +232,11 @@ Split: `train_test_split(test_size=0.2, random_state=42, stratify=y)` gives 1,91
 | `outputs/lr_coefficients.csv` | 12 standardised coefficients |
 | `outputs/churn_scores.csv`, `churn_scores_summary.json` | out-of-fold probabilities for all 2,388 subscribers; AUC 0.873; High 352 / Medium 260 / Low 1,776 subscribers with churn rates 0.5625 / 0.1923 / 0.0467 |
 
-**About SMOTE.** The sandbox had no internet, so imbalanced-learn was not installed and the script used `smote_fit_resample`, a local
-copy of the same algorithm (5 neighbours, one uniform step per synthetic row, `RandomState(42)`). Its row, accuracy 0.7929,
-precision 0.3740, recall 0.7424, F1 0.4975, matches the brief's reference values (0.793, 0.374, 0.742, 0.498) to the third decimal. To use the real
-library, run `pip install imbalanced-learn==0.14.2` and `python part_d_model.py` again; nothing else changes.
+**About SMOTE.** The SMOTE row was produced with imbalanced-learn's own `SMOTE(random_state=42)` (version 0.14.2), run in a Colab
+notebook from the committed `part_d_model.py`; `outputs/split_and_baseline.json` records `smote_implementation` as
+"imbalanced-learn SMOTE". Its row (accuracy 0.7929, precision 0.3740, recall 0.7424, F1 0.4975) matches the brief's reference
+values (0.793, 0.374, 0.742, 0.498) to the third decimal. The script still contains `smote_fit_resample`, a local copy of the same
+algorithm, which it uses only when imbalanced-learn is not installed; in my offline sandbox that local copy gave these same numbers.
 
 ### D-1. The leaks and how to catch the next one
 
