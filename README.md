@@ -3,9 +3,8 @@
 All data in this repository is synthetic (produced by `generate_data.py`); Airtel's real subscribers, tickets, plans and
 policies are never used. Money is in Indian Rupees (INR).
 
-**Status of this submission.** Parts A to E are built and verified. One output file has to be produced where Streamlit is installed:
-`outputs/pytest_app.txt`, the result of `pytest -q tests/test_app.py` (Streamlit could not be installed in the offline sandbox that
-built the code, so the console's logic was checked with a stand-in module and the real `AppTest` run is done in Colab; see Part E).
+**Status of this submission.** Parts A to E are built and verified. The pytest results are committed as
+`outputs/pytest_charts.txt` (6 tests passed) and `outputs/pytest_app.txt` (5 tests passed); both were run in a Colab notebook.
 
 ## How to run
 
